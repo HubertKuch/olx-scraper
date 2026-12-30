@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { fetch, ProxyAgent } from "undici";
 import type { Offer, Search } from "./types.ts";
 
 const HEADERS = {
@@ -12,23 +13,64 @@ const TIMEOUT_MS = 30_000;
 const PAGE_DELAY_MS = 1_500;
 const MAX_ATTEMPTS = 3;
 
+interface Proxy {
+  host: string;
+  url: string;
+  agent: ProxyAgent;
+}
+
+export function parseProxies(value = ""): Proxy[] {
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry, i) => {
+      const url = URL.canParse(entry) ? new URL(entry) : null;
+      // Bez wypisywania wpisu: może zawierać hasło.
+      if (!url || !/^https?:$/.test(url.protocol)) {
+        throw new Error(`PROXY_URLS: wpis nr ${i + 1} musi mieć postać http://user:haslo@host:port`);
+      }
+      return { host: url.host, url: url.href, agent: new ProxyAgent(url.href) };
+    });
+}
+
+const proxies = parseProxies(process.env.PROXY_URLS);
+let nextProxy = 0;
+
+export const proxyCount = proxies.length;
+
+function requestPage(url: string, proxy: Proxy | undefined) {
+  // Node używa `dispatcher`, a Bun ignoruje go i czyta `proxy`.
+  const options = {
+    headers: HEADERS,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    dispatcher: proxy?.agent,
+    proxy: proxy?.url,
+  };
+  return fetch(url, options);
+}
+
+/** Każda próba idzie przez kolejne proxy. Gdy proxy są ustawione, nigdy nie łączy się bezpośrednio. */
 async function fetchHtml(url: string): Promise<string> {
   let lastError = "";
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (attempt > 1) await sleep(2_000 * (attempt - 1));
 
+    const proxy = proxies.length ? proxies[nextProxy++ % proxies.length] : undefined;
+    const via = proxy ? ` (proxy ${proxy.host})` : "";
+
     try {
-      const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const res = await requestPage(url, proxy);
       if (res.ok) return await res.text();
 
       await res.body?.cancel();
-      lastError = `OLX zwrócił ${res.status}`;
-      const retryable = res.status === 429 || res.status >= 500;
+      lastError = `OLX zwrócił ${res.status}${via}`;
+      const retryable = res.status === 429 || res.status >= 500 || (res.status === 403 && proxy);
       if (!retryable) break;
     } catch (error) {
       const { message, cause } = error as Error;
-      lastError = cause instanceof Error ? cause.message : message;
+      lastError = `${cause instanceof Error ? cause.message : message}${via}`;
     }
   }
 

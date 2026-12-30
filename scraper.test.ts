@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { alertPushes, filterOffers, findAlerts, medianPrice } from "./alerts.ts";
-import { buildUrl, parseListing } from "./olx.ts";
+import { buildUrl, parseListing, parseProxies } from "./olx.ts";
 import { validateSearch } from "./storage.ts";
 import type { Offer, Search } from "./types.ts";
 
@@ -87,6 +87,11 @@ test("odczyt listy: cena, za darmo, inna waluta, praca", () => {
     [1050, "1 050 zł"], [0, "Za darmo"], [null, "9 €"], [null, "7000–9000 zł/mies."], [null, "brak ceny"],
   ]);
   assert.throws(() => parseListing("<html></html>"), /nie ma listy/);
+});
+
+test("proxy: poprawne wpisy, błąd nie zdradza hasła", () => {
+  assert.equal(parseProxies(" http://u:p@a:1, http://b:2 ,").length, 2);
+  assert.throws(() => parseProxies("socks5://u:tajne@a:1"), (e: Error) => !e.message.includes("tajne"));
 });
 
 test("walidacja wyszukiwania", () => {

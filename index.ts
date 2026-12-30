@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import cron from "node-cron";
 import signale from "signale";
 import { alertPushes, filterOffers, findAlerts, summaryPush } from "./alerts.ts";
-import { fetchOffers } from "./olx.ts";
+import { fetchOffers, proxyCount } from "./olx.ts";
 import { requireTopic, sendPush } from "./push.ts";
 import { CONFIG_FILE, loadConfig, loadState, saveState } from "./storage.ts";
 import type { Search } from "./types.ts";
@@ -83,7 +83,7 @@ try {
   const { cron: schedule } = loadConfig();
   cron.schedule(schedule, startCheck);
   fs.watchFile(CONFIG_FILE, { interval: 2_000 }, startCheck); // nowe wyszukiwanie rusza od razu
-  logger.info(`Start, cron: ${schedule}`);
+  logger.info(`Start, cron: ${schedule}, proxy: ${proxyCount || "brak"}`);
   startCheck();
 } catch (error) {
   logger.fatal((error as Error).message);

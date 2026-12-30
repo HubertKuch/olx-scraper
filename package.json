@@ -2,7 +2,8 @@
   "dependencies": {
     "@types/signale": "^1.4.7",
     "node-cron": "^4.2.1",
-    "signale": "^1.4.0"
+    "signale": "^1.4.0",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
