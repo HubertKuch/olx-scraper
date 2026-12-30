@@ -1,6 +1,7 @@
 export interface Offer {
   id: string;
   title: string;
+  description: string;
   link: string;
   /** Kwota w PLN; null, gdy nie da się jej porównać (praca, zamiana, inna waluta). */
   price: number | null;
@@ -19,6 +20,8 @@ export interface Search {
   maxPrice?: number;
   /** Odrzuca oferty, w których tytule słowo zaczyna się od któregoś z wpisów. */
   exclude?: string[];
+  /** Jak `exclude`, ale szuka w tytule i w opisie. */
+  excludeAnywhere?: string[];
   /** false = nie wymagaj wszystkich słów frazy w tytule. Domyślnie true. */
   strict?: boolean;
   /** O ile % poniżej mediany cena liczy się jako okazja. Domyślnie 25. */

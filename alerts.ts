@@ -29,13 +29,18 @@ function requiredWords(search: Search): string[] {
 export function filterOffers(search: Search, offers: Offer[]): Offer[] {
   const required = requiredWords(search);
   const excluded = (search.exclude ?? []).map(normalize).filter(Boolean);
+  const excludedAnywhere = (search.excludeAnywhere ?? []).map(normalize).filter(Boolean);
   const { minPrice, maxPrice } = search;
   const hasPriceLimit = minPrice !== undefined || maxPrice !== undefined;
 
-  return offers.filter(({ title, price }) => {
+  return offers.filter(({ title, description, price }) => {
     const text = ` ${normalize(title)}`;
     if (!required.every((word) => text.includes(word))) return false;
     if (excluded.some((word) => text.includes(` ${word}`))) return false;
+    if (excludedAnywhere.length) {
+      const fullText = `${text} ${normalize(description)}`;
+      if (excludedAnywhere.some((word) => fullText.includes(` ${word}`))) return false;
+    }
     if (!hasPriceLimit) return true;
     return price !== null && price >= (minPrice ?? 0) && price <= (maxPrice ?? Infinity);
   });
@@ -154,6 +159,7 @@ export function describeSearch(search: Search): string {
     search.minPrice !== undefined && `od ${formatPrice(search.minPrice)}`,
     search.maxPrice !== undefined && `do ${formatPrice(search.maxPrice)}`,
     search.exclude?.length && `bez: ${search.exclude.join(", ")}`,
+    search.excludeAnywhere?.length && `bez w tytule i opisie: ${search.excludeAnywhere.join(", ")}`,
     search.onlyDeals && "tylko okazje",
   ].filter(Boolean);
   return search.name + (details.length ? ` (${details.join(", ")})` : "");
@@ -163,6 +169,7 @@ export function describeSearch(search: Search): string {
 export function parseSearch(input: string): Search {
   const words: string[] = [];
   const exclude: string[] = [];
+  const excludeAnywhere: string[] = [];
   const search: Search = { name: "" };
 
   for (const token of input.trim().split(/\s+/).filter(Boolean)) {
@@ -170,6 +177,7 @@ export function parseSearch(input: string): Search {
     if (limit) search[limit[1].toLowerCase() === "od" ? "minPrice" : "maxPrice"] = Number(limit[2]);
     else if (/^okazje$/i.test(token)) search.onlyDeals = true;
     else if (/^https?:\/\//i.test(token)) search.url = token;
+    else if (/^-opis:./i.test(token)) excludeAnywhere.push(token.slice(6));
     else if (/^-./.test(token)) exclude.push(token.slice(1));
     else words.push(token);
   }
@@ -178,5 +186,6 @@ export function parseSearch(input: string): Search {
   if (search.url) search.name = text || search.url;
   else search.name = search.query = text;
   if (exclude.length) search.exclude = exclude;
+  if (excludeAnywhere.length) search.excludeAnywhere = excludeAnywhere;
   return search;
 }

@@ -5,6 +5,7 @@ const HELP = `Użycie:
   node cli.ts dodaj iphone 13 od:500 do:1500 -etui
   node cli.ts dodaj ps5 od:800 okazje
   node cli.ts dodaj Rower "https://www.olx.pl/..." do:2000
+  node cli.ts dodaj Mieszkanie "https://www.olx.pl/..." do:50000 -opis:syndyk
   node cli.ts lista
   node cli.ts usun 2`;
 

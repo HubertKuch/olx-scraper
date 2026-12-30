@@ -104,6 +104,7 @@ function toOffer(ad: any): Offer {
   return {
     id: String(ad.id),
     title: ad.title,
+    description: (ad.description ?? "").replace(/<[^>]*>/g, " "),
     link: ad.url,
     price,
     priceLabel: ad.salary ? salaryLabel(ad.salary) : (ad.price?.displayValue ?? "brak ceny"),

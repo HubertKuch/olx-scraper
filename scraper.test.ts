@@ -8,6 +8,7 @@ import type { Offer, Search } from "./types.ts";
 const offer = (id: number, price: number | null, title = "iPhone 13"): Offer => ({
   id: String(id),
   title,
+  description: "",
   link: `https://www.olx.pl/d/oferta/${id}.html`,
   price,
   priceLabel: price === null ? "Zamienię" : `${price} zł`,
@@ -60,6 +61,17 @@ test("filtr: słowa frazy, wykluczenia, polskie znaki, cena", () => {
   assert.equal(titles({ name: "a", query: "łóżko" }, [offer(1, 1, "LOZKO"), offer(2, 1, "ŁÓŻKO")]).length, 2);
   const limits = { name: "a", query: "iphone", minPrice: 500, maxPrice: 700 };
   assert.deepEqual(filterOffers(limits, [offer(1, 499), offer(2, 500), offer(3, 701), offer(4, null)]).map((o) => o.id), ["2"]);
+});
+
+test("wykluczenie po opisie łapie odmianę, a zwykłe patrzy tylko na tytuł", () => {
+  const flats = [
+    { ...offer(1, 1, "Mieszkanie"), description: "Sprzedaje SYNDYKA masy upadłości" },
+    offer(2, 1, "Syndyk sprzeda mieszkanie"),
+    offer(3, 1, "Mieszkanie"),
+  ];
+  const ids = (s: Search) => filterOffers(s, flats).map((o) => o.id);
+  assert.deepEqual(ids({ ...parseSearch("mieszkanie -opis:syndyk") }), ["3"]);
+  assert.deepEqual(ids({ ...parseSearch("mieszkanie -syndyk") }), ["1", "3"]);
 });
 
 test("składnia dodaj", () => {
