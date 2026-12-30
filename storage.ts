@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Config, Search, State } from "./types.ts";
+import type { CheckResult, Config, Search, State } from "./types.ts";
 
 export const CONFIG_FILE = "data/config.json";
 const STATE_FILE = "data/state.json";
+const RESULTS_FILE = "data/results.json";
 const DEFAULT_CONFIG: Config = { cron: "0 * * * *", searches: [] };
 
 function readJson(file: string) {
@@ -70,4 +71,13 @@ export function loadState(): State {
 
 export function saveState(state: State) {
   writeJson(STATE_FILE, state);
+}
+
+/** Klucz to nazwa wyszukiwania. */
+export function loadResults(): Map<string, CheckResult> {
+  return new Map(Object.entries(readJson(RESULTS_FILE)));
+}
+
+export function saveResults(results: Map<string, CheckResult>) {
+  writeJson(RESULTS_FILE, Object.fromEntries(results));
 }

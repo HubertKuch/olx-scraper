@@ -41,7 +41,7 @@ npm start             # albo: bun index.ts
 
 ## Strona WWW
 
-Na http://localhost:4545 dodajesz, edytujesz i usuwasz wyszukiwania, oglądasz pasujące oferty i odpalasz sprawdzenie od ręki.
+Na http://localhost:4545 dodajesz, edytujesz i usuwasz wyszukiwania, oglądasz pasujące oferty i odpalasz sprawdzenie od ręki. Wyniki ostatniego sprawdzenia zapisują się w `data/results.json`, więc widać je też po restarcie.
 
 Strona działa na każdym urządzeniu w sieci lokalnej: adresy są w logach przy starcie. Nie ma hasła, więc każdy w tej sieci (także przez VPN) może zmieniać wyszukiwania. Połączenia z internetu są odrzucane. Port zmienisz przez `WEB_PORT` w `.env`.
 

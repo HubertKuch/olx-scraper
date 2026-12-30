@@ -6,13 +6,13 @@ import signale from "signale";
 import { alertPushes, checkResult, filterOffers, findAlerts, summaryPush } from "./alerts.ts";
 import { fetchOffers, proxyCount } from "./olx.ts";
 import { requireTopic, sendPush } from "./push.ts";
-import { CONFIG_FILE, loadConfig, loadState, saveState } from "./storage.ts";
+import { CONFIG_FILE, loadConfig, loadResults, loadState, saveResults, saveState } from "./storage.ts";
 import type { CheckResult, Search } from "./types.ts";
 import { createWebServer, isLocalAddress } from "./web.ts";
 
 const logger = new signale.Signale();
 const failing = new Set<string>();
-const results = new Map<string, CheckResult>();
+const results = loadResults();
 let checking = false;
 let checkAgain = false;
 
@@ -27,11 +27,16 @@ function startWeb() {
     });
 }
 
+function setResult(name: string, result: CheckResult) {
+  results.set(name, result);
+  saveResults(results);
+}
+
 /** Stan zapisuje dopiero po wysłaniu, żeby błąd ntfy nie zgubił oferty. */
 async function checkSearch(search: Search) {
   const state = loadState();
   const offers = filterOffers(search, await fetchOffers(search));
-  results.set(search.name, checkResult(search, offers));
+  setResult(search.name, checkResult(search, offers));
   const known = state.watches[search.name];
   const { alerts, watch } = findAlerts(search, offers, known ?? { since: Date.now(), seen: {} });
 
@@ -44,8 +49,13 @@ async function checkSearch(search: Search) {
 }
 
 function forgetRemoved(searches: Search[]) {
-  const state = loadState();
   const names = new Set(searches.map((s) => s.name));
+
+  const oldResults = [...results.keys()].filter((name) => !names.has(name));
+  for (const name of oldResults) results.delete(name);
+  if (oldResults.length) saveResults(results);
+
+  const state = loadState();
   const removed = Object.keys(state.watches).filter((name) => !names.has(name));
   if (!removed.length) return;
   for (const name of removed) delete state.watches[name];
@@ -64,7 +74,7 @@ async function checkAll() {
     } catch (error) {
       const { message } = error as Error;
       logger.error(`${search.name}: ${message}`);
-      results.set(search.name, { checkedAt: Date.now(), median: null, offers: [], ...results.get(search.name), error: message });
+      setResult(search.name, { checkedAt: Date.now(), median: null, offers: [], ...results.get(search.name), error: message });
       // Awarię zgłaszamy raz, a nie przy każdym cronie.
       if (!failing.has(search.name)) {
         await sendPush({ title: `⚠️ ${search.name}`, message });

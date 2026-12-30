@@ -66,7 +66,7 @@ export interface Alert {
   belowMedian: number | null;
 }
 
-/** Wynik ostatniego sprawdzenia, trzymany w pamięci dla strony WWW. */
+/** Wynik ostatniego sprawdzenia, pokazywany na stronie WWW. */
 export interface CheckResult {
   checkedAt: number;
   error?: string;
