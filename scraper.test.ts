@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { alertPushes, findAlerts, medianPrice, parseSearch } from "./alerts.ts";
 import { filterOffers } from "./matching.ts";
-import { buildUrl, parseListing, parseProxies } from "./olx.ts";
+import { buildLink, readLink, slugify } from "./links.ts";
+import { buildUrl, Catalog, parseListing, parseLocation, parseProxies } from "./olx.ts";
 import { validateSearch } from "./storage.ts";
 import { createWebServer, isLocalAddress, isLocalHost, searchFromForm } from "./web.ts";
 import http from "node:http";
@@ -208,4 +209,56 @@ test("fraza: odmiana, literówki i zapis modelu", () => {
   for (const [query, title, description, expected] of cases) {
     assert.equal(matches(query, title, description), expected, `${query} / ${title}`);
   }
+});
+
+const page = (state: unknown) => `<script>window.__PRERENDERED_STATE__= ${JSON.stringify(JSON.stringify(state))};</script>`;
+
+test("link: rozkłada się na pola i składa z powrotem", () => {
+  const paths = new Set(["elektronika", "elektronika/telefony"]);
+  const link = "https://www.olx.pl/elektronika/telefony/krakow/q-iphone-13/?search%5Bdist%5D=30&search%5Bfilter_enum_state%5D%5B0%5D=used";
+  const parts = readLink(`${link}&page=3&search%5Border%5D=x&search%5Bfilter_float_price:to%5D=900`, paths)!;
+  assert.deepEqual(parts, {
+    query: "iphone 13", category: "elektronika/telefony", location: "krakow", minPrice: undefined, maxPrice: 900,
+    params: [["search[dist]", "30"], ["search[filter_enum_state][0]", "used"]],
+  });
+  assert.equal(buildLink(parts), link);
+  assert.equal(readLink("https://www.olx.pl/d/oferty/lodz/", paths)?.location, "lodz");
+  assert.equal(readLink("https://www.olx.pl/oferty/uzytkownik/abc/", paths), null);
+  assert.deepEqual(["Bielsko-Biała", " Nowa Wieś ", "Łódź", "!"].map(slugify), ["bielsko-biala", "nowa-wies", "lodz", ""]);
+});
+
+test("katalog: filtry tylko z wybranej kategorii, bez ceny", () => {
+  const variant = (type: string, label: string, categories: number[], values: object[] = []) =>
+    ({ type, label, unit: null, values, options: [{ categories, orderForSearch: categories.length }] });
+  const catalog = new Catalog(page({
+    categories: { list: { 1: { id: 1, name: "Dom", path: "dom", parentId: 0 }, 2: { id: 2, name: "Auta", path: "auta", parentId: 0 } } },
+    listing: { filters: { data: {
+      filter_enum_state: [variant("select", "Stan", [1, 2], [{ label: "Nowe", value: "new" }]), variant("select", "Inny", [2], [{ label: "x", value: "x" }])],
+      filter_float_m: [variant("input", "Metraż", [1])],
+      filter_float_price: [variant("price", "Cena", [1])],
+      owner_type: [variant("select", "Od kogo", [1, 2, 3], [{ label: "Prywatne", value: "private" }])],
+    } } },
+  }));
+  assert.deepEqual(catalog.filtersFor("dom").map((f) => [f.param, f.kind]), [
+    ["search[filter_float_m]", "range"], ["search[filter_enum_state]", "many"], ["search[private_business]", "one"],
+  ]);
+  assert.deepEqual(catalog.filtersFor("nieznana"), []);
+  assert.throws(() => new Catalog("<html></html>"), /kategorii/);
+});
+
+test("lokalizacja: miasto, województwo, kategoria to nie miejsce", () => {
+  const read = (location: unknown) => parseLocation(page({ listing: { listing: { metaData: { location, facets: { district: [{ id: 5, label: "Oliwa" }] } } } } }), "x");
+  assert.equal(read({ city: "Gdańsk", region: "Pomorskie" })?.label, "Gdańsk, Pomorskie");
+  assert.deepEqual(read({ city: "Gdańsk", region: "Pomorskie" })?.districts, [{ label: "Oliwa", value: "5" }]);
+  assert.equal(read({ city: null, region: "Pomorskie" })?.isRegion, true);
+  assert.equal(read(null), null);
+});
+
+test("formularz: kategoria i miejsce składają się na link, sama fraza zostaje frazą", () => {
+  const form = { name: "a", target: "iphone 13", category: "elektronika", location: "Łódź", params: [["search[dist]", "5"], ["x", ""], "zle"] };
+  assert.equal(searchFromForm(form).url, "https://www.olx.pl/elektronika/lodz/q-iphone-13/?search%5Bdist%5D=5");
+  assert.equal(searchFromForm(form).query, undefined);
+  assert.equal(searchFromForm({ target: "iphone 13" }).query, "iphone 13");
+  assert.equal(searchFromForm({ name: "a", category: "elektronika" }).url, "https://www.olx.pl/elektronika/");
+  assert.throws(() => searchFromForm({ name: "a", location: "Łódź" }), /frazę albo wybierz kategorię/);
 });

@@ -24,10 +24,15 @@
   form h2, .wide { grid-column: 1 / -1; }
   label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); align-content: start; }
   label.check { display: flex; align-items: center; gap: 8px; color: var(--text); }
-  input:not([type=checkbox]) { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  input:not([type=checkbox]), select { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
   button { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; background: transparent; color: var(--text); cursor: pointer; }
   button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   button.danger { color: var(--danger); } button:disabled { opacity: .55; cursor: default; }
+  .group { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; } .group:empty, [hidden] { display: none !important; }
+  .choice { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; align-self: start; }
+  .choice div { display: grid; gap: 6px; margin-top: 8px; max-height: 220px; overflow: auto; }
+  .range { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; border: 0; padding: 0; margin: 0; min-width: 0; font-size: 14px; color: var(--muted); }
+  .range legend { padding: 0; margin-bottom: 4px; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .top { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
@@ -36,9 +41,9 @@
   details { margin-top: 12px; } summary { cursor: pointer; }
   ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 420px; overflow: auto; }
   li { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; padding: 8px; border-top: 1px solid var(--line); }
-  li.deal { background: var(--deal); } li a { color: var(--accent); overflow-wrap: anywhere; }
+  .top a { color: var(--accent); } li.deal { background: var(--deal); } li a { color: var(--accent); overflow-wrap: anywhere; }
   li b { text-align: right; font-variant-numeric: tabular-nums; } li .muted { grid-column: 1 / -1; }
-  @media (max-width: 560px) { form { grid-template-columns: 1fr; } .top { flex-direction: column; } }
+  @media (max-width: 560px) { form, .group { grid-template-columns: 1fr; } .top { flex-direction: column; } }
 </style>
 </head>
 <body>
@@ -48,8 +53,19 @@
   <form class="card" id="form">
     <h2 id="form-title">Nowe wyszukiwanie</h2>
     <label class="wide">Fraza albo link z OLX
-      <input name="target" required placeholder="iphone 13 albo https://www.olx.pl/..."></label>
-    <label class="wide">Nazwa (puste = to samo co wyżej)<input name="name"></label>
+      <input name="target" placeholder="iphone 13 albo https://www.olx.pl/..."></label>
+    <p class="muted wide" id="link-note" hidden>Tego linku nie da się rozłożyć na pola, więc zostanie użyty w całości.</p>
+    <div class="group wide" id="category"></div>
+    <div class="group wide" id="place">
+      <label>Lokalizacja
+        <input name="location" placeholder="Kraków albo pomorskie" aria-describedby="place-info">
+        <span id="place-info" role="status">Puste = cała Polska</span></label>
+      <label id="dist-field" hidden>Promień<select id="dist"></select></label>
+      <label id="district-field" hidden>Dzielnica<select id="district"></select></label>
+    </div>
+    <div class="group wide" id="filters"></div>
+    <p class="muted wide" id="extra" hidden></p>
+    <label class="wide">Nazwa (puste = ułożę sam)<input name="name"></label>
     <label>Cena od (zł)<input name="minPrice" inputmode="decimal"></label>
     <label>Cena do (zł)<input name="maxPrice" inputmode="decimal"></label>
     <label>Odrzuć, gdy w tytule jest<input name="exclude" placeholder="etui, szkło"></label>
@@ -90,8 +106,19 @@ async function api(path, body) {
 const zl = (value) => `${value.toLocaleString("pl-PL")} zł`;
 const time = (ms) => new Date(ms).toLocaleString("pl-PL", { dateStyle: "short", timeStyle: "short" });
 
+function describeLink(link) {
+  if (!link) return "";
+  const url = new URL(link);
+  const path = url.pathname.split("/").filter((part) => part && part !== "oferty" && !part.startsWith("q-"));
+  const names = path.map((part, i) => categories.find((c) => c.path === path.slice(0, i + 1).join("/"))?.name ?? decodeURIComponent(part));
+  const count = new Set([...url.searchParams.keys()].filter((key) => !/order|price:(from|to)|^page$/.test(key))
+    .map((key) => key.replace(/\[\d+\]$|:(from|to)\]$/, ""))).size;
+  return [names.join(" › "), count && `filtry OLX: ${count}`].filter(Boolean).join(" · ");
+}
+
 function filters(s) {
   return [
+    describeLink(s.url),
     s.minPrice !== undefined && `od ${zl(s.minPrice)}`,
     s.maxPrice !== undefined && `do ${zl(s.maxPrice)}`,
     s.exclude?.length && `bez w tytule: ${s.exclude.join(", ")}`,
@@ -109,7 +136,7 @@ function offerRow(o) {
     el("span", {}, title), el("b", {}, o.priceLabel), el("span", { className: "muted" }, info.filter(Boolean).join(" · ")));
 }
 
-function card({ search, result }, open) {
+function card({ search, link, result }, open) {
   let status = "Jeszcze nie sprawdzone";
   if (result) status = `Sprawdzone ${time(result.checkedAt)}${result.median ? ` · mediana ${zl(result.median)}` : ""}`;
   const offers = result?.offers ?? [];
@@ -121,6 +148,7 @@ function card({ search, result }, open) {
     el("div", { className: "top" },
       el("div", {}, el("h2", {}, search.name), el("p", { className: "muted" }, filters(search)), el("p", { className: "muted" }, status)),
       el("div", { className: "row" },
+        el("a", { href: link, target: "_blank", rel: "noreferrer" }, "Zobacz na OLX"),
         el("button", { onclick: () => edit(search) }, "Edytuj"),
         el("button", { className: "danger", onclick: () => remove(search.name) }, "Usuń"))),
     result?.error ? el("p", { className: "error" }, result.error) : null, list);
@@ -163,10 +191,189 @@ function setMode(name) {
   showError("");
 }
 
-function reset() { form.reset(); setMode(null); }
+const DISTANCES = [2, 5, 7, 10, 15, 30, 50, 75, 100];
+const option = (label, value) => new Option(label, value);
+let categories = [];
+let category = "";
+let params = []; // filtry z linku; to, czego formularz nie zna, przechodzi dalej bez zmian
+let request = 0; // odpowiedź na nieaktualne pytanie jest ignorowana
+
+const isLink = () => /^https?:\/\//i.test(form.elements.target.value.trim());
+const paramValues = (key) => params.filter(([name]) => name === key || name.replace(/\[\d+\]$/, "") === key).map(([, value]) => value);
+
+/** Po jednej liście na każdy poziom kategorii. */
+function renderCategories() {
+  const chosen = category.split("/").filter(Boolean).map((_, i, all) => all.slice(0, i + 1).join("/"));
+  const fields = [];
+  for (let level = 0, parent = 0; ; level++) {
+    const children = categories.filter((c) => c.parentId === parent).sort((a, b) => a.name.localeCompare(b.name, "pl"));
+    if (!children.length) break;
+    const above = chosen[level - 1] ?? "";
+    const select = el("select", {}, option("Wszystkie", above), ...children.map((c) => option(c.name, c.path)));
+    select.value = chosen[level] ?? above;
+    select.onchange = () => {
+      params = readParams().filter(([key]) => !key.startsWith("search[filter_"));
+      category = select.value;
+      renderCategories();
+      $("category").querySelectorAll("select")[level]?.focus();
+      loadFilters();
+    };
+    fields.push(el("label", {}, level ? "Podkategoria" : "Kategoria", select));
+    if (!chosen[level]) break;
+    parent = categories.find((c) => c.path === chosen[level]).id;
+  }
+  $("category").replaceChildren(...fields);
+}
+
+function filterField({ param, label, unit, kind, values }) {
+  const current = paramValues(param);
+  let node;
+  if (kind === "range") {
+    const input = (name, end) => el("input", { placeholder: name, ariaLabel: `${label} ${name}`, inputMode: "decimal", value: paramValues(`${param.slice(0, -1)}:${end}]`)[0] ?? "" });
+    node = el("fieldset", { className: "range" }, el("legend", {}, unit ? `${label} (${unit})` : label), input("od", "from"), input("do", "to"));
+    node.read = () => [...node.querySelectorAll("input")].map((field, i) => [`${param.slice(0, -1)}:${i ? "to" : "from"}]`, field.value.trim().replace(",", ".")]);
+  } else if (kind === "one") {
+    const select = el("select", {}, option("Dowolnie", ""), ...values.map((v) => option(v.label, v.value)));
+    select.value = values.some((v) => v.value === current[0]) ? current[0] : "";
+    node = el("label", {}, label, select);
+    node.read = () => [[param, select.value]];
+  } else {
+    const boxes = values.map((v) => el("input", { type: "checkbox", value: v.value, checked: current.includes(v.value) }));
+    const summary = el("summary", {});
+    const checked = () => boxes.filter((box) => box.checked);
+    const count = () => { summary.textContent = checked().length ? `${label} (${checked().length})` : label; };
+    node = el("details", { className: "choice", onchange: count }, summary,
+      el("div", {}, ...boxes.map((box, i) => el("label", { className: "check" }, box, values[i].label))));
+    node.read = () => checked().map((box, i) => [`${param}[${i}]`, box.value]);
+    count();
+  }
+  node.owns = (key) => key.replace(/\[\d+\]$/, "").replace(/:(from|to)\]$/, "]") === param;
+  return node;
+}
+
+/** Filtry z pól formularza plus te z linku, których żadne pole nie obsługuje. */
+function readParams() {
+  const fields = [...$("filters").children].filter((node) => node.read);
+  const place = [["search[dist]", $("dist").value], ["search[district_id]", $("district").value]];
+  const isPlace = (key) => place.some(([name]) => name === key);
+  return [
+    ...params.filter(([key]) => !isPlace(key) && !fields.some((node) => node.owns(key))),
+    ...place,
+    ...fields.flatMap((node) => node.read()),
+  ].filter(([, value]) => value);
+}
+
+async function loadFilters() {
+  const mine = ++request;
+  $("filters").replaceChildren();
+  $("extra").hidden = true;
+  let fields = [];
+  if (category) {
+    try {
+      const list = await api(`filters?category=${encodeURIComponent(category)}`);
+      if (mine !== request) return;
+      fields = list.map(filterField);
+    } catch (error) {
+      if (mine === request) showError(error.message);
+      return;
+    }
+  }
+  $("filters").replaceChildren(...fields);
+  const extra = params.filter(([key]) => !/^search\[(dist|district_id)\]$/.test(key) && !fields.some((node) => node.owns(key)));
+  $("extra").hidden = !extra.length;
+  $("extra").textContent = `Z linku zostaje też: ${extra.map(([key, value]) => `${key.replace(/^search\[(filter_(enum_|float_)?)?/, "").replace(/[\[\]]+/g, " ").trim()} = ${value}`).join(", ")}`;
+}
+
+function showPlace(place) {
+  $("dist-field").hidden = !place || place.isRegion;
+  $("dist").replaceChildren(option("Tylko ta miejscowość", ""), ...DISTANCES.map((km) => option(`+ ${km} km`, km)));
+  $("dist").value = paramValues("search[dist]")[0] ?? "";
+  if ($("dist").selectedIndex < 0) $("dist").value = "";
+  $("district-field").hidden = !place?.districts.length;
+  $("district").replaceChildren(option("Wszystkie", ""), ...(place?.districts ?? []).map((d) => option(d.label, d.value)));
+  $("district").value = paramValues("search[district_id]")[0] ?? "";
+  if ($("district").selectedIndex < 0) $("district").value = "";
+}
+
+async function loadPlace() {
+  const name = form.elements.location.value.trim();
+  $("place-info").className = "";
+  $("place-info").textContent = name ? "Sprawdzam…" : "Puste = cała Polska";
+  if (!name) return showPlace(null);
+  const isCurrent = () => form.elements.location.value.trim() === name;
+  try {
+    const place = await api(`location?name=${encodeURIComponent(name)}`);
+    if (!isCurrent()) return;
+    $("place-info").textContent = place.label;
+    showPlace(place);
+  } catch (error) {
+    if (!isCurrent()) return;
+    $("place-info").className = "error";
+    $("place-info").textContent = error.message;
+    showPlace(null);
+  }
+}
+
+function fill(parts) {
+  const f = form.elements;
+  category = parts.category;
+  params = parts.params;
+  f.target.value = parts.query;
+  f.location.value = parts.location;
+  // Ceny z linku trafiają do pól, chyba że wyszukiwanie ma własne.
+  if (!f.minPrice.value) f.minPrice.value = parts.minPrice ?? "";
+  if (!f.maxPrice.value) f.maxPrice.value = parts.maxPrice ?? "";
+  renderCategories();
+  showPlace(null);
+  return Promise.all([loadFilters(), loadPlace()]);
+}
+
+const EMPTY = { query: "", category: "", location: "", params: [] };
+
+function showLinkMode(raw) {
+  for (const id of ["category", "place", "filters"]) $(id).hidden = raw;
+  if (raw) $("extra").hidden = true;
+  $("link-note").hidden = !raw;
+}
+
+/** Rozkłada wklejony link na pola. Gdy się nie da, link zostaje w całości. */
+async function openLink(link) {
+  let parts = null;
+  try {
+    parts = (await api(`link?url=${encodeURIComponent(link)}`)).parts;
+  } catch (error) { showError(error.message); }
+  if (form.elements.target.value.trim() !== link) return;
+  showLinkMode(!parts);
+  if (parts) await fill(parts);
+}
+
+function autoName() {
+  const chosen = category.split("/").map((_, i, all) => categories.find((c) => c.path === all.slice(0, i + 1).join("/"))?.name).filter(Boolean);
+  const place = form.elements.location.value.trim();
+  return [form.elements.target.value.trim() || chosen.slice(-2).join(" › "), !isLink() && place].filter(Boolean).join(", ");
+}
+
+let opening = null;
+form.elements.target.onchange = () => {
+  const link = form.elements.target.value.trim();
+  if (isLink()) opening = openLink(link);
+  else showLinkMode(false);
+};
+form.elements.location.onchange = () => {
+  params = readParams().filter(([key]) => key !== "search[district_id]");
+  loadPlace();
+};
+
+function reset() {
+  form.reset();
+  showLinkMode(false);
+  fill(EMPTY);
+  setMode(null);
+}
 
 function edit(s) {
   const f = form.elements;
+  reset();
   f.target.value = s.url ?? s.query;
   f.namedItem("name").value = s.name;
   f.minPrice.value = s.minPrice ?? "";
@@ -177,6 +384,18 @@ function edit(s) {
   f.loose.checked = s.strict === false;
   setMode(s.name);
   f.target.focus();
+  if (s.url) opening = openLink(s.url);
+}
+
+async function loadCategories() {
+  try {
+    categories = await api("categories");
+    renderCategories();
+    rendered = ""; // karty pokażą teraz nazwy kategorii
+    refresh();
+  } catch (error) {
+    showError(`Nie udało się pobrać kategorii: ${error.message}`);
+  }
 }
 
 async function remove(name) {
@@ -192,7 +411,10 @@ form.onsubmit = async (event) => {
   event.preventDefault();
   $("save").disabled = true;
   try {
-    await api("save", { ...Object.fromEntries(new FormData(form)), onlyDeals: form.elements.onlyDeals.checked, loose: form.elements.loose.checked, original });
+    await opening; // link wklejony tuż przed zapisem
+    const fields = Object.fromEntries(new FormData(form));
+    const place = isLink() ? { location: "" } : { category, params: readParams() };
+    await api("save", { ...fields, name: fields.name.trim() || autoName(), ...place, onlyDeals: form.elements.onlyDeals.checked, loose: form.elements.loose.checked, original });
     reset();
     await refresh();
   } catch (error) { showError(error.message); }
@@ -204,6 +426,8 @@ $("check").onclick = async () => {
   refresh();
 };
 
+showPlace(null);
+loadCategories();
 refresh();
 setInterval(refresh, 3000);
 </script>

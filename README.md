@@ -46,6 +46,13 @@ npm start             # albo: bun index.ts
 
 Na http://localhost:4545 dodajesz, edytujesz i usuwasz wyszukiwania, oglądasz pasujące oferty i odpalasz sprawdzenie od ręki. Wyniki ostatniego sprawdzenia zapisują się w `data/results.json`, więc widać je też po restarcie.
 
+W formularzu wybierasz:
+
+- **kategorię** z całego drzewa OLX i jej filtry, np. stan, liczbę pokoi, metraż albo sprzedawcę prywatnego
+- **lokalizację**: miejscowość z promieniem i dzielnicą albo całe województwo
+
+Możesz też wkleić link z OLX, a formularz sam rozłoży go na pola. Zapisuje się zwykły link, więc „Zobacz na OLX” pokaże to samo wyszukiwanie w serwisie. Gdy kilka miejscowości ma tę samą nazwę, OLX wybiera jedną. Sprawdź województwo pod polem, a jeśli się nie zgadza, wklej link z właściwą.
+
 Strona działa na każdym urządzeniu w sieci lokalnej: adresy są w logach przy starcie. Nie ma hasła, więc każdy w tej sieci (także przez VPN) może zmieniać wyszukiwania. Połączenia z internetu są odrzucane. Port zmienisz przez `WEB_PORT` w `.env`.
 
 ## Wyszukiwania z terminala
@@ -87,7 +94,7 @@ Plik powstaje po dodaniu pierwszego wyszukiwania. Strona i polecenia zapisują s
 
 | Pole | Domyślnie | Znaczenie |
 | --- | --- | --- |
-| `name` | wymagane | Unikalna nazwa. Zmiana nazwy zaczyna obserwację od nowa |
+| `name` | wymagane | Unikalna nazwa. Zmiana nazwy, frazy albo linku zaczyna obserwację od nowa |
 | `query` / `url` | jedno z dwóch | Fraza albo link z OLX |
 | `minPrice`, `maxPrice` | brak | Przedział cen w zł. Odrzuca też oferty bez ceny w zł |
 | `exclude` | brak | Początki słów, które wykluczają ofertę |

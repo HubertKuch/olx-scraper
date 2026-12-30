@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import http from "node:http";
 import { BlockList, isIPv4 } from "node:net";
+import { buildLink, readLink, slugify } from "./links.ts";
+import { buildUrl, fetchCatalog, fetchLocation } from "./olx.ts";
 import { loadConfig, saveConfig, validateSearch } from "./storage.ts";
-import type { CheckResult, Search } from "./types.ts";
+import type { CheckResult, Location, Search } from "./types.ts";
 
 const MAX_BODY_BYTES = 100_000;
 const PAGE = fs.readFileSync(new URL("./web.html", import.meta.url));
@@ -60,15 +62,28 @@ const list = (value: unknown) => {
   return items.length ? items : undefined;
 };
 
+const pairs = (value: unknown): [string, string][] =>
+  (Array.isArray(value) ? value : []).filter(
+    (pair) => Array.isArray(pair) && pair.length === 2 && pair.every((item) => typeof item === "string" && item),
+  );
+
 /** Pola formularza to stringi. Pola, których formularz nie zna (np. pages), zostają z `previous`. */
 export function searchFromForm(form: any, previous?: Search): Search {
   const target = text(form.target) ?? "";
   const isUrl = /^https?:\/\//i.test(target);
+  const parts = {
+    query: target,
+    category: text(form.category) ?? "",
+    location: slugify(text(form.location) ?? ""),
+    params: pairs(form.params),
+  };
+  const hasFilters = !isUrl && Boolean(parts.category || parts.location || parts.params.length);
+  if (!target && !parts.category) throw new Error("Wpisz frazę albo wybierz kategorię");
   return {
     ...previous,
     name: text(form.name) ?? target,
-    query: isUrl ? undefined : target,
-    url: isUrl ? target : undefined,
+    query: isUrl || hasFilters ? undefined : target,
+    url: hasFilters ? buildLink(parts) : isUrl ? target : undefined,
     minPrice: number(form.minPrice),
     maxPrice: number(form.maxPrice),
     exclude: list(form.exclude),
@@ -78,7 +93,29 @@ export function searchFromForm(form: any, previous?: Search): Search {
   };
 }
 
-function saveSearch(form: any) {
+async function findLocation(name: string) {
+  const slug = slugify(name);
+  const location = slug ? await fetchLocation(slug) : null;
+  if (!location) throw new HttpError(400, `OLX nie zna miejsca „${name}”. Wpisz miejscowość albo województwo`);
+  return location;
+}
+
+/** Promień przy całym województwie psuje stronę OLX, a dzielnica musi być z tego miasta. */
+function fitsLocation([key, value]: [string, string], { isRegion, districts }: Location): boolean {
+  if (key === "search[dist]") return !isRegion;
+  if (key === "search[district_id]") return districts.some((district) => district.value === value);
+  return true;
+}
+
+async function saveSearch(form: any) {
+  const place = text(form.location);
+  if (place) {
+    // Awaria OLX nie może blokować zapisu; złe miejsce wyjdzie wtedy przy sprawdzaniu.
+    const location = await findLocation(place).catch((error) => {
+      if (error instanceof HttpError) throw error;
+    });
+    if (location) form.params = pairs(form.params).filter((pair) => fitsLocation(pair, location));
+  }
   const config = loadConfig();
   const index = config.searches.findIndex((s) => s.name === form.original);
   if (form.original && index < 0) throw new HttpError(404, "Tego wyszukiwania już nie ma");
@@ -101,14 +138,32 @@ function removeSearch(name: unknown) {
 }
 
 async function handle(req: http.IncomingMessage, hooks: Hooks): Promise<unknown> {
-  switch (`${req.method} ${req.url}`) {
+  const { pathname, searchParams } = new URL(req.url!, "http://localhost");
+  const param = (name: string) => searchParams.get(name) ?? "";
+
+  switch (`${req.method} ${pathname}`) {
     case "GET /api/searches":
       return {
         checking: hooks.isChecking(),
-        searches: loadConfig().searches.map((search) => ({ search, result: hooks.results.get(search.name) })),
+        searches: loadConfig().searches.map((search) => ({
+          search,
+          link: buildUrl(search),
+          result: hooks.results.get(search.name),
+        })),
       };
+    case "GET /api/categories":
+      return (await fetchCatalog()).categories;
+    case "GET /api/filters":
+      return (await fetchCatalog()).filtersFor(param("category"));
+    case "GET /api/location":
+      return findLocation(param("name"));
+    case "GET /api/link": {
+      const link = param("url");
+      if (!URL.canParse(link)) throw new HttpError(400, "To nie jest link");
+      return { parts: readLink(link, (await fetchCatalog()).paths) };
+    }
     case "POST /api/save":
-      return saveSearch(await readJson(req));
+      return await saveSearch(await readJson(req));
     case "POST /api/remove":
       return removeSearch((await readJson(req)).name);
     case "POST /api/check":

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { fetch, ProxyAgent } from "undici";
-import type { Offer, Search } from "./types.ts";
+import { buildLink } from "./links.ts";
+import type { Category, Filter, Location, Offer, Search } from "./types.ts";
 
 const HEADERS = {
   "User-Agent":
@@ -12,6 +13,15 @@ const HEADERS = {
 const TIMEOUT_MS = 30_000;
 const PAGE_DELAY_MS = 1_500;
 const MAX_ATTEMPTS = 3;
+const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+
+class OlxError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 interface Proxy {
   host: string;
@@ -53,6 +63,7 @@ function requestPage(url: string, proxy: Proxy | undefined) {
 /** Każda próba idzie przez kolejne proxy. Gdy proxy są ustawione, nigdy nie łączy się bezpośrednio. */
 async function fetchHtml(url: string): Promise<string> {
   let lastError = "";
+  let status: number | undefined;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (attempt > 1) await sleep(2_000 * (attempt - 1));
@@ -65,21 +76,23 @@ async function fetchHtml(url: string): Promise<string> {
       if (res.ok) return await res.text();
 
       await res.body?.cancel();
-      lastError = `OLX zwrócił ${res.status}${via}`;
+      status = res.status;
+      lastError = status === 404 ? "OLX nie zna tej kategorii albo miejscowości (404)" : `OLX zwrócił ${status}${via}`;
       const retryable = res.status === 429 || res.status >= 500 || (res.status === 403 && proxy);
       if (!retryable) break;
     } catch (error) {
       const { message, cause } = error as Error;
+      status = undefined;
       lastError = `${cause instanceof Error ? cause.message : message}${via}`;
     }
   }
 
-  throw new Error(lastError);
+  throw new OlxError(lastError, status);
 }
 
 export function buildUrl(search: Search, page = 1): string {
   const url = new URL(
-    search.url ?? `https://www.olx.pl/oferty/q-${encodeURIComponent(search.query!.trim().replace(/[\s/]+/g, "-"))}/`,
+    search.url ?? buildLink({ query: search.query!, category: "", location: "", params: [] }),
   );
   url.searchParams.set("search[order]", "created_at:desc");
   if (search.minPrice !== undefined) url.searchParams.set("search[filter_float_price:from]", String(search.minPrice));
@@ -113,10 +126,14 @@ function toOffer(ad: any): Offer {
   };
 }
 
-/** Strona OLX ma dane listy zapisane jako JSON w stringu JS. */
-export function parseListing(html: string): { offers: Offer[]; totalPages: number } {
+/** Strona OLX ma swoje dane zapisane jako JSON w stringu JS. */
+function parseState(html: string): any {
   const match = html.match(/__PRERENDERED_STATE__\s*=\s*("(?:[^"\\]|\\.)*")/);
-  const listing = match && JSON.parse(JSON.parse(match[1])).listing?.listing;
+  return match ? JSON.parse(JSON.parse(match[1])) : {};
+}
+
+export function parseListing(html: string): { offers: Offer[]; totalPages: number } {
+  const listing = parseState(html).listing?.listing;
   if (!Array.isArray(listing?.ads)) {
     throw new Error("Na stronie nie ma listy ofert (zły link albo OLX zmienił format)");
   }
@@ -134,4 +151,92 @@ export async function fetchOffers(search: Search): Promise<Offer[]> {
   }
 
   return [...byId.values()];
+}
+
+const option = ({ label, value }: any) => ({ label: String(label), value: String(value) });
+
+/** Zamienia definicję filtra z OLX na pole formularza. Cena ma w formularzu osobne pola. */
+function toFilter(name: string, { type, label, unit, values }: any): Filter | null {
+  const base = { param: `search[${name}]`, label, unit: unit ?? undefined };
+  if (name === "owner_type") return { ...base, param: "search[private_business]", kind: "one", values: values.map(option) };
+  if (type === "checkbox") return { ...base, kind: "one", values: [{ label: "Tak", value: "1" }] };
+  if (name.startsWith("filter_float_") && type === "input") return { ...base, kind: "range", values: [] };
+  if (name.startsWith("filter_enum_") && /^(select|checkboxes)$/.test(type) && values.length) {
+    return { ...base, kind: "many", values: values.map(option) };
+  }
+  return null;
+}
+
+export class Catalog {
+  readonly categories: Category[];
+  readonly paths: Set<string>;
+  private readonly filters: { order: number; ids: Set<number>; filter: Filter }[];
+
+  constructor(html: string) {
+    const state = parseState(html);
+    const list = state.categories?.list;
+    const filters = state.listing?.filters?.data;
+    if (!list || !filters) throw new OlxError("OLX nie podał listy kategorii");
+
+    this.categories = Object.values<any>(list).map(({ id, name, path, parentId }) => ({ id, name, path, parentId }));
+    this.paths = new Set(this.categories.map((c) => c.path));
+    this.filters = Object.entries<any[]>(filters).flatMap(([name, variants]) =>
+      variants.flatMap((variant) => {
+        const filter = toFilter(name, variant);
+        if (!filter) return [];
+        return variant.options.map((o: any) => ({ order: o.orderForSearch, ids: new Set(o.categories), filter }));
+      }),
+    );
+  }
+
+  filtersFor(path: string): Filter[] {
+    const id = this.categories.find((c) => c.path === path)?.id;
+    if (id === undefined) return [];
+    return this.filters
+      .filter(({ ids }) => ids.has(id))
+      .sort((a, b) => a.order - b.order)
+      .map(({ filter }) => filter);
+  }
+}
+
+let catalog: { value: Promise<Catalog>; expires: number } | undefined;
+
+/** Kategorie i ich filtry są na każdej stronie wyników, więc wystarcza jedno zapytanie na dobę. */
+export function fetchCatalog(): Promise<Catalog> {
+  if (!catalog || catalog.expires < Date.now()) {
+    const value = fetchHtml("https://www.olx.pl/oferty/").then((html) => new Catalog(html));
+    catalog = { value, expires: Date.now() + CATALOG_TTL_MS };
+    value.catch(() => (catalog = undefined)); // następna próba pyta od nowa
+  }
+  return catalog.value;
+}
+
+export function parseLocation(html: string, slug: string): Location | null {
+  const metaData = parseState(html).listing?.listing?.metaData;
+  const place = metaData?.location;
+  if (!place?.region) return null; // np. "praca" to kategoria, a nie miejsce
+  return {
+    slug,
+    label: place.city ? `${place.city}, ${place.region}` : `${place.region} (całe województwo)`,
+    isRegion: !place.city,
+    districts: (metaData.facets?.district ?? [])
+      .map(({ id, label }: any) => ({ label, value: String(id) }))
+      .sort((a: any, b: any) => a.label.localeCompare(b.label, "pl")),
+  };
+}
+
+const locations = new Map<string, Location>();
+
+/** null, gdy OLX nie zna takiego miejsca. */
+export async function fetchLocation(slug: string): Promise<Location | null> {
+  const known = locations.get(slug);
+  if (known) return known;
+  try {
+    const location = parseLocation(await fetchHtml(`https://www.olx.pl/oferty/${slug}/`), slug);
+    if (location) locations.set(slug, location);
+    return location;
+  } catch (error) {
+    if (error instanceof OlxError && error.status === 404) return null;
+    throw error;
+  }
 }

@@ -34,6 +34,37 @@ export interface Search {
   pages?: number;
 }
 
+export interface Category {
+  id: number;
+  name: string;
+  /** Jak w linku, np. "elektronika/telefony". */
+  path: string;
+  /** 0 = kategoria główna. */
+  parentId: number;
+}
+
+export interface Option {
+  label: string;
+  value: string;
+}
+
+/** Filtr OLX dostępny w danej kategorii, np. stan albo liczba pokoi. */
+export interface Filter {
+  /** Nazwa parametru w linku; dla "many" dochodzi [0], [1]..., a dla "range" :from i :to. */
+  param: string;
+  label: string;
+  unit?: string;
+  kind: "one" | "many" | "range";
+  values: Option[];
+}
+
+export interface Location {
+  slug: string;
+  label: string;
+  isRegion: boolean;
+  districts: Option[];
+}
+
 export interface Config {
   cron: string;
   searches: Search[];
@@ -50,6 +81,8 @@ export type Seen = Record<string, SeenOffer>;
 export interface Watch {
   /** Kiedy zaczęliśmy obserwować. */
   since: number;
+  /** Fraza albo link, którego dotyczy `seen`. Po ich zmianie obserwacja rusza od nowa. */
+  source?: string;
   seen: Seen;
 }
 

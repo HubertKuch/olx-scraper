@@ -36,7 +36,10 @@ function setResult(name: string, result: CheckResult) {
 /** Stan zapisuje dopiero po wysłaniu, żeby błąd ntfy nie zgubił oferty. */
 async function checkSearch(search: Search) {
   const state = loadState();
-  const known = state.watches[search.name];
+  const source = search.url ?? search.query;
+  const previous = state.watches[search.name];
+  // Po zmianie np. miasta wszystkie oferty byłyby "nowe". Brak source = zapis ze starszej wersji.
+  const known = previous && (previous.source ?? source) === source ? previous : undefined;
   const offers = filterOffers(search, await fetchOffers(search));
   setResult(search.name, checkResult(search, offers));
   const { alerts, watch } = findAlerts(search, offers, known ?? { since: Date.now(), seen: {} });
@@ -44,7 +47,7 @@ async function checkSearch(search: Search) {
   const pushes = known ? alertPushes(search.name, alerts) : [summaryPush(search.name, offers)];
   for (const push of pushes) await sendPush(push);
 
-  state.watches[search.name] = watch;
+  state.watches[search.name] = { ...watch, source };
   saveState(state);
   logger.info(`${search.name}: ${offers.length} ofert, wysłane powiadomienia: ${pushes.length}`);
 }
