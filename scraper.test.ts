@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { alertPushes, filterOffers, findAlerts, medianPrice } from "./alerts.ts";
+import { buildUrl, parseListing } from "./olx.ts";
+import { validateSearch } from "./storage.ts";
+import type { Offer, Search } from "./types.ts";
+
+const offer = (id: number, price: number | null, title = "iPhone 13"): Offer => ({
+  id: String(id),
+  title,
+  link: `https://www.olx.pl/d/oferta/${id}.html`,
+  price,
+  priceLabel: price === null ? "Zamienię" : `${price} zł`,
+  city: "Kraków",
+  createdAt: Date.now(),
+});
+const search: Search = { name: "iphone", query: "iphone 13" };
+const market = [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000].map((price, i) => offer(100 + i, price));
+const since = Date.now();
+const marketWatch = {
+  since,
+  seen: Object.fromEntries(market.map((o) => [o.id, { price: o.price, lastSeen: since }])),
+};
+
+test("alert tylko o nowych ofertach", () => {
+  const { alerts, watch } = findAlerts(search, [...market, offer(1, 900)], marketWatch);
+  assert.deepEqual(alerts.map((a) => a.offer.id), ["1"]);
+  assert.equal(findAlerts(search, [...market, offer(1, 900)], watch).alerts.length, 0);
+});
+
+test("stara promowana oferta, którą OLX wylosował, nie jest nowa, ale jej obniżka daje alert", () => {
+  const old = { ...offer(1, 900), createdAt: since - 24 * 60 * 60 * 1000 };
+  const { alerts, watch } = findAlerts(search, [old], marketWatch);
+  assert.equal(alerts.length, 0);
+  assert.equal(findAlerts(search, [{ ...old, price: 700 }], watch).alerts[0].previousPrice, 900);
+});
+
+test("obniżka: małe się sumują, duża daje alert, podwyżka nie", () => {
+  const { watch } = findAlerts(search, [offer(1, 1000)], { since, seen: {} });
+  let result = findAlerts(search, [offer(1, 970)], watch);
+  assert.equal(result.alerts.length, 0);
+  result = findAlerts(search, [offer(1, 940)], result.watch);
+  assert.equal(result.alerts[0].previousPrice, 1000);
+  assert.equal(findAlerts(search, [offer(1, 1200)], result.watch).alerts.length, 0);
+});
+
+test("okazja liczona od mediany, onlyDeals wycina resztę", () => {
+  const only = { ...search, onlyDeals: true };
+  const { alerts } = findAlerts(only, [...market, offer(1, 600), offer(2, 950), offer(3, null)], marketWatch);
+  assert.deepEqual(alerts.map((a) => [a.offer.id, a.belowMedian]), [["1", 40]]);
+  assert.equal(medianPrice(market.slice(0, 7)), null);
+});
+
+test("filtr: słowa frazy, wykluczenia, polskie znaki, cena", () => {
+  const titles = (s: Search, offers: Offer[]) => filterOffers(s, offers).map((o) => o.title);
+  const offers = [offer(1, 10, "Akordeon Roland"), offer(2, 10, "ROLAND Juno-106"), offer(3, 10, "Pokrowiec Roland Juno 106")];
+  assert.deepEqual(titles({ name: "a", query: "roland juno 106", exclude: ["pokrow"] }, offers), ["ROLAND Juno-106"]);
+  assert.deepEqual(titles({ name: "a", url: "https://www.olx.pl/oferty/q-roland-juno-106/", exclude: ["pokrow"] }, offers), ["ROLAND Juno-106"]);
+  assert.equal(titles({ name: "a", query: "roland juno 106", strict: false }, offers).length, 3);
+  assert.equal(titles({ name: "a", query: "łóżko" }, [offer(1, 1, "LOZKO"), offer(2, 1, "ŁÓŻKO")]).length, 2);
+  const limits = { name: "a", query: "iphone", minPrice: 500, maxPrice: 700 };
+  assert.deepEqual(filterOffers(limits, [offer(1, 499), offer(2, 500), offer(3, 701), offer(4, null)]).map((o) => o.id), ["2"]);
+});
+
+test("adres zachowuje filtry z przeglądarki i wymusza sortowanie", () => {
+  const url = new URL(buildUrl({ name: "a", url: "https://www.olx.pl/sport/?page=9&search%5Bfilter_enum_state%5D%5B0%5D=used", maxPrice: 100 }, 2));
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    "search[filter_enum_state][0]": "used", "search[order]": "created_at:desc", "search[filter_float_price:to]": "100", page: "2",
+  });
+  assert.match(buildUrl(search), /\/oferty\/q-iphone-13\/\?/);
+});
+
+test("odczyt listy: cena, za darmo, inna waluta, praca", () => {
+  const ad = { id: 1, title: 'A "b"', url: "https://x", location: { cityName: "Łódź" }, createdTime: "2026-12-30T19:00:00+01:00" };
+  const ads = [
+    { ...ad, price: { displayValue: "1 050 zł", regularPrice: { value: 1050, currencyCode: "PLN" } } },
+    { ...ad, price: { free: true, displayValue: "Za darmo", regularPrice: null } },
+    { ...ad, price: { displayValue: "9 €", regularPrice: { value: 9, currencyCode: "EUR" } } },
+    { ...ad, price: null, salary: { from: 7000, to: 9000, currencySymbol: "zł", period: "monthly" } },
+    { ...ad, price: null, salary: null },
+  ];
+  const state = JSON.stringify({ listing: { listing: { ads, totalPages: 3 } } });
+  const { offers, totalPages } = parseListing(`<script>window.__PRERENDERED_STATE__= ${JSON.stringify(state)};</script>`);
+  assert.equal(totalPages, 3);
+  assert.equal(offers[0].createdAt, Date.UTC(2026, 11, 30, 18));
+  assert.deepEqual(offers.map((o) => [o.price, o.priceLabel]), [
+    [1050, "1 050 zł"], [0, "Za darmo"], [null, "9 €"], [null, "7000–9000 zł/mies."], [null, "brak ceny"],
+  ]);
+  assert.throws(() => parseListing("<html></html>"), /nie ma listy/);
+});
+
+test("walidacja wyszukiwania", () => {
+  assert.throws(() => validateSearch({ name: "a" }), /query albo url/);
+  assert.throws(() => validateSearch({ name: "a", url: "https://olx.pl.evil.com/" }), /olx\.pl/);
+  assert.throws(() => validateSearch({ name: "a", query: "a", minPrice: 5, maxPrice: 1 }), /większe/);
+});
+
+test("powiadomienia: okazja pierwsza i głośna, nadmiar zbiorczo w limicie bajtów", () => {
+  const alerts = Array.from({ length: 60 }, (_, i) => ({
+    offer: offer(i, 500, "ż".repeat(70)),
+    previousPrice: i === 1 ? 900 : null,
+    belowMedian: i === 59 ? 40 : null,
+  }));
+  const pushes = alertPushes("iphone", alerts);
+  assert.equal(pushes[0].urgent, true);
+  assert.equal(pushes[0].click, "https://www.olx.pl/d/oferta/59.html");
+  assert.match(pushes[2].message, /^900 zł → 500 zł · Kraków/);
+  assert.equal(pushes.filter((p) => p.click).length, 10);
+  assert.ok(pushes.every((p) => Buffer.byteLength(p.message) <= 4096));
+  const rest = pushes.filter((p) => !p.click).map((p) => p.message).join();
+  assert.equal(rest.match(/https:/g)?.length, 50);
+});

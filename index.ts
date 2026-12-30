@@ -1,128 +1,91 @@
-import { load } from "cheerio";
-import fs from "fs";
+import fs from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import cron from "node-cron";
-import { Telegraf } from "telegraf";
-import config from "./config.json";
-import chunk from "chunk";
+import signale from "signale";
+import { alertPushes, filterOffers, findAlerts, summaryPush } from "./alerts.ts";
+import { fetchOffers } from "./olx.ts";
+import { requireTopic, sendPush } from "./push.ts";
+import { CONFIG_FILE, loadConfig, loadState, saveState } from "./storage.ts";
+import type { Search } from "./types.ts";
 
-import type { Offer } from "./types";
-import { Signale } from "signale";
+const logger = new signale.Signale();
+const failing = new Set<string>();
+let checking = false;
+let checkAgain = false;
 
-const logger = new Signale();
+/** Stan zapisuje dopiero po wysłaniu, żeby błąd ntfy nie zgubił oferty. */
+async function checkSearch(search: Search) {
+  const state = loadState();
+  const offers = filterOffers(search, await fetchOffers(search));
+  const known = state.watches[search.name];
+  const { alerts, watch } = findAlerts(search, offers, known ?? { since: Date.now(), seen: {} });
 
-logger.info("Initializing scraper");
+  const pushes = known ? alertPushes(search.name, alerts) : [summaryPush(search.name, offers)];
+  for (const push of pushes) await sendPush(push);
 
-const FILE = "offers.json";
+  state.watches[search.name] = watch;
+  saveState(state);
+  logger.info(`${search.name}: ${offers.length} ofert, wysłane powiadomienia: ${pushes.length}`);
+}
 
-function loadOffers() {
-  if (fs.existsSync(FILE)) {
-    return JSON.parse(fs.readFileSync(FILE, "utf8"));
+function forgetRemoved(searches: Search[]) {
+  const state = loadState();
+  const names = new Set(searches.map((s) => s.name));
+  const removed = Object.keys(state.watches).filter((name) => !names.has(name));
+  if (!removed.length) return;
+  for (const name of removed) delete state.watches[name];
+  saveState(state);
+}
+
+async function checkAll() {
+  const { searches } = loadConfig();
+  forgetRemoved(searches);
+  if (!searches.length) logger.warn("Nic nie obserwujesz. Dodaj coś do data/config.json");
+
+  for (const search of searches) {
+    try {
+      await checkSearch(search);
+      failing.delete(search.name);
+    } catch (error) {
+      const { message } = error as Error;
+      logger.error(`${search.name}: ${message}`);
+      // Awarię zgłaszamy raz, a nie przy każdym cronie.
+      if (!failing.has(search.name)) {
+        await sendPush({ title: `⚠️ ${search.name}`, message });
+        failing.add(search.name);
+      }
+    }
+    await sleep(1_500);
   }
-  return [];
 }
 
-function saveOffers(offers: Offer[]) {
-  logger.info("Saving new offers");
-  fs.writeFileSync(FILE, JSON.stringify(offers, null, 2), "utf8");
+async function startCheck() {
+  // Zmiana w trakcie sprawdzania nie może przepaść, więc po nim leci jeszcze jedno.
+  if (checking) {
+    checkAgain = true;
+    return;
+  }
+  checking = true;
+  try {
+    do {
+      checkAgain = false;
+      await checkAll();
+    } while (checkAgain);
+  } catch (error) {
+    logger.error("Sprawdzanie przerwane:", (error as Error).message);
+  } finally {
+    checking = false;
+  }
 }
 
-async function scrapeOffers(url: string) {
-  logger.info("Searching for new offers");
-
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36",
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Accept-Language": "pl,en;q=0.9",
-      Referer: "https://www.olx.pl/",
-    },
-  });
-
-  const html = await res.text();
-  const $ = load(html);
-
-  const offers: Offer[] = [];
-
-  $("[data-testid='l-card']").each((_, el) => {
-    const card = $(el);
-
-    offers.push({
-      id: card.attr("id") || "",
-      title: card.find("h4").first().text().trim(),
-      link: `https://www.olx.pl${card.find("a").first().attr("href") || ""}`,
-      salary:
-        card
-          .find("p")
-          .filter((_, el) => $(el).text().includes("zł"))
-          .first()
-          .text()
-          .trim() || null,
-    });
-  });
-
-  return offers;
+try {
+  requireTopic();
+  const { cron: schedule } = loadConfig();
+  cron.schedule(schedule, startCheck);
+  fs.watchFile(CONFIG_FILE, { interval: 2_000 }, startCheck); // nowe wyszukiwanie rusza od razu
+  logger.info(`Start, cron: ${schedule}`);
+  startCheck();
+} catch (error) {
+  logger.fatal((error as Error).message);
+  process.exit(1);
 }
-
-async function makeOffersChat() {
-	for (const url of config.urls) {
-		const offers = await scrapeOffers(url);
-		const saved = loadOffers();
-		const savedIds = new Set(saved.map((j: Offer) => j.id));
-		const newOffers = offers.filter((j: Offer) => !savedIds.has(j.id));
-
-		if (newOffers.length > 0) {
-			logger.success(`✅ Found ${newOffers.length} new offers`);
-
-			const updated = [...newOffers, ...saved];
-
-			saveOffers(updated);
-
-			chunk(offers, 5).forEach(async (offersChunk) => {
-				const message = JSON.stringify(
-					offersChunk.map((offer: Offer) => ({
-						...offer,
-						id: undefined,
-						refreshedAt: undefined,
-					})),
-					null,
-					2,
-				);
-
-				await bot.telegram.sendMessage(chatId as number, message);
-			});
-
-			return;
-		}
-
-		await bot.telegram.sendMessage(chatId as number, "Nothings new");
-		logger.info("Nothings new");
-	}
-}
-
-const telegramToken = process.env.TELEGRAM_TOKEN as string;
-
-const bot = new Telegraf(telegramToken);
-
-bot.launch().then((_) => () => {
-  logger.info("Initializing telegram bot");
-});
-
-let chatId: number | null = null;
-
-bot.command("start", async (ctx) => {
-  chatId = ctx.message.chat.id;
-  logger.info("Setting cron");
-
-  await ctx.reply(`Setting a cron for chat id: ${chatId}`);
-
-  await makeOffersChat();
-});
-
-cron.schedule(config.cron, async () => {
-  logger.info("Cron task");
-  await makeOffersChat();
-});
-
-process.once("SIGINT", () => bot.stop("SIGINT"));
-process.once("SIGTERM", () => bot.stop("SIGTERM"));
