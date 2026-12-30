@@ -1,0 +1,16 @@
+services:
+  scraper:
+    build: .
+    container_name: olx-scraper
+    init: true # przekazuje sygnał zatrzymania do Node'a
+    restart: unless-stopped
+    # Strona widzi wtedy prawdziwe adresy urządzeń i odrzuca te spoza sieci lokalnej.
+    network_mode: host
+    env_file: .env
+    environment:
+      NTFY_TOPIC: ${NTFY_TOPIC:?Ustaw NTFY_TOPIC w pliku .env}
+    volumes:
+      - data:/app/data
+
+volumes:
+  data:
