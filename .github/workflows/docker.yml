@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Nowy push anuluje poprzedni przebieg, żeby starszy commit nie nadpisał taga latest.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -25,10 +30,6 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Starszy commit nie może nadpisać taga latest po nowszym.
-    concurrency:
-      group: docker-image
-      cancel-in-progress: true
     permissions:
       contents: read
       packages: write
