@@ -8,44 +8,6 @@ const PUBLISH_DELAY_MS = 60 * 60 * 1000;
 const MAX_MESSAGE_BYTES = 4000;
 const MAX_SINGLE_PUSHES = 10;
 
-function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .replaceAll("ł", "l")
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-}
-
-function requiredWords(search: Search): string[] {
-  if (search.strict === false) return [];
-  const slug = search.url && new URL(search.url).pathname.match(/\/q-([^/]+)/)?.[1];
-  const query = search.query ?? (slug ? decodeURIComponent(slug) : "");
-  return normalize(query).split(" ").filter(Boolean);
-}
-
-/** OLX przy małej liczbie trafień dorzuca niepasujące oferty, dlatego filtrujemy też u siebie. */
-export function filterOffers(search: Search, offers: Offer[]): Offer[] {
-  const required = requiredWords(search);
-  const excluded = (search.exclude ?? []).map(normalize).filter(Boolean);
-  const excludedAnywhere = (search.excludeAnywhere ?? []).map(normalize).filter(Boolean);
-  const { minPrice, maxPrice } = search;
-  const hasPriceLimit = minPrice !== undefined || maxPrice !== undefined;
-
-  return offers.filter(({ title, description, price }) => {
-    const text = ` ${normalize(title)}`;
-    if (!required.every((word) => text.includes(word))) return false;
-    if (excluded.some((word) => text.includes(` ${word}`))) return false;
-    if (excludedAnywhere.length) {
-      const fullText = `${text} ${normalize(description)}`;
-      if (excludedAnywhere.some((word) => fullText.includes(` ${word}`))) return false;
-    }
-    if (!hasPriceLimit) return true;
-    return price !== null && price >= (minPrice ?? 0) && price <= (maxPrice ?? Infinity);
-  });
-}
-
 export function medianPrice(offers: Offer[]): number | null {
   const prices = offers
     .map((o) => o.price)

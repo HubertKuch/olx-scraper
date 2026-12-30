@@ -22,7 +22,7 @@ export interface Search {
   exclude?: string[];
   /** Jak `exclude`, ale szuka w tytule i w opisie. */
   excludeAnywhere?: string[];
-  /** false = nie wymagaj wszystkich słów frazy w tytule. Domyślnie true. */
+  /** false = pokazuj wszystko, co zwróci OLX, bez sprawdzania frazy. Domyślnie true. */
   strict?: boolean;
   /** O ile % poniżej mediany cena liczy się jako okazja. Domyślnie 25. */
   dealPercent?: number;

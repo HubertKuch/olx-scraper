@@ -55,6 +55,7 @@
     <label>Odrzuć, gdy w tytule jest<input name="exclude" placeholder="etui, szkło"></label>
     <label>Odrzuć, gdy w tytule lub opisie jest<input name="excludeAnywhere" placeholder="syndyk, licytac"></label>
     <label class="check wide"><input type="checkbox" name="onlyDeals"> Powiadamiaj tylko o okazjach (wyraźnie poniżej mediany)</label>
+    <label class="check wide"><input type="checkbox" name="loose"> Pokazuj wszystko, co zwróci OLX, także luźno dopasowane</label>
     <div class="row wide">
       <button class="main" id="save">Dodaj</button>
       <button type="button" id="cancel" hidden>Anuluj</button>
@@ -96,6 +97,7 @@ function filters(s) {
     s.exclude?.length && `bez w tytule: ${s.exclude.join(", ")}`,
     s.excludeAnywhere?.length && `bez w tytule i opisie: ${s.excludeAnywhere.join(", ")}`,
     s.onlyDeals && "tylko okazje",
+    s.strict === false && "także luźno dopasowane",
   ].filter(Boolean).join(" · ") || "bez filtrów";
 }
 
@@ -172,6 +174,7 @@ function edit(s) {
   f.exclude.value = (s.exclude ?? []).join(", ");
   f.excludeAnywhere.value = (s.excludeAnywhere ?? []).join(", ");
   f.onlyDeals.checked = !!s.onlyDeals;
+  f.loose.checked = s.strict === false;
   setMode(s.name);
   f.target.focus();
 }
@@ -189,7 +192,7 @@ form.onsubmit = async (event) => {
   event.preventDefault();
   $("save").disabled = true;
   try {
-    await api("save", { ...Object.fromEntries(new FormData(form)), onlyDeals: form.elements.onlyDeals.checked, original });
+    await api("save", { ...Object.fromEntries(new FormData(form)), onlyDeals: form.elements.onlyDeals.checked, loose: form.elements.loose.checked, original });
     reset();
     await refresh();
   } catch (error) { showError(error.message); }

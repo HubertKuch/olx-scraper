@@ -89,11 +89,17 @@ Plik powstaje po dodaniu pierwszego wyszukiwania. Strona i polecenia zapisują s
 | `minPrice`, `maxPrice` | brak | Przedział cen w zł. Odrzuca też oferty bez ceny w zł |
 | `exclude` | brak | Początki słów, które wykluczają ofertę |
 | `excludeAnywhere` | brak | To samo, ale w tytule i opisie |
-| `strict` | `true` | Wymaga wszystkich słów frazy w tytule. Bez tego OLX dorzuca niepasujące oferty |
+| `strict` | `true` | Sprawdza frazę w ofercie (niżej). `false` pokazuje wszystko, co zwróci OLX |
 | `dealPercent` | `25` | Od ilu % poniżej mediany cena jest okazją |
 | `onlyDeals` | `false` | Tylko okazje |
 | `dropPercent` | `5` | Od ilu % obniżki wysyłać alert |
 | `pages` | `2` | Ile stron wyników sprawdzać, ok. 40 ofert na stronę |
+
+OLX dorzuca do wyników niepasujące oferty, dlatego scraper sam sprawdza frazę:
+
+- **Pierwsze słowo musi być w tytule**, więc zaczynaj od przedmiotu: `wiertarka makita`, nie `makita wiertarka`. Pozostałe słowa mogą być w opisie.
+- **Oznaczenia z cyframi muszą być w tytule** i zgadzać się dokładnie. `13` pasuje do „iPhone13”, ale nie do „2013”, a `ps5` także do „PS 5”.
+- **Odmiana, zdrobnienia, polskie znaki i drobne literówki nie przeszkadzają**: `łóżko dziecięce` znajdzie też „łóżeczko dla dziecka”.
 
 Dwie rzeczy, które warto wiedzieć:
 

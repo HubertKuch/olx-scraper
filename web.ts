@@ -74,6 +74,7 @@ export function searchFromForm(form: any, previous?: Search): Search {
     exclude: list(form.exclude),
     excludeAnywhere: list(form.excludeAnywhere),
     onlyDeals: form.onlyDeals === true || undefined,
+    strict: form.loose === true ? false : undefined,
   };
 }
 

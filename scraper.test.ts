@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alertPushes, filterOffers, findAlerts, medianPrice, parseSearch } from "./alerts.ts";
+import { alertPushes, findAlerts, medianPrice, parseSearch } from "./alerts.ts";
+import { filterOffers } from "./matching.ts";
 import { buildUrl, parseListing, parseProxies } from "./olx.ts";
 import { validateSearch } from "./storage.ts";
 import { createWebServer, isLocalAddress, isLocalHost, searchFromForm } from "./web.ts";
@@ -174,4 +175,37 @@ test("strona: wpuszcza sieć lokalną, odrzuca internet", () => {
   assert.deepEqual(["8.8.8.8", "172.32.0.1", "", undefined].map(isLocalAddress), [false, false, false, false]);
   assert.deepEqual(["192.168.8.20:4545", "fedora:4545", "fedora.local"].map(isLocalHost), [true, true, true]);
   assert.deepEqual(["evil.com", "192.168.8.20.evil.com", "8.8.8.8", ""].map(isLocalHost), [false, false, false, false]);
+});
+
+test("fraza: odmiana, literówki i zapis modelu", () => {
+  const matches = (query: string, title: string, description = "") =>
+    filterOffers({ name: "a", query }, [{ ...offer(1, 1, title), description }]).length === 1;
+  const cases: [string, string, string, boolean][] = [
+    ["iphone 13", "I Phone 13 używany", "", true],
+    ["iphone 13", "Iphon13 mini", "", true],
+    ["iphone 13", "iPhone 14", "zamienię na iPhone 13", false],
+    ["iphone 13", "iPhone 6 z 2013", "", false],
+    ["ps5", "Konsola PS 5 Slim", "", true],
+    ["ps5", "Gra na PS4", "działa na ps5", false],
+    ["samsung s21", "Samaung Galaxy S 21 FE", "", true],
+    ["samsung s21", "Samsung A21s", "", false],
+    ["łóżko dziecięce", "Łóżeczko dla dziecka", "", true],
+    ["łóżko dziecięce", "Dywan", "do pokoju, gdzie stoi łóżko dziecięce", false],
+    ["krzesło biurowe", "Krzesło obrotowe", "Wygodne krzesło biurowe", true],
+    ["krzesło biurowe", "Krzesło ogrodowe", "Na taras", false],
+    ["wiertarka makita", "Bateria Makita", "Pasuje do: wiertarka Makita", false],
+    ["wiertarka", "Sprzedam wertarkę", "", true],
+    ["wertarka", "Wiertarka Makita", "", true],
+    ["wiertarka", "WIERTRAKA", "", true],
+    ["wiertarka", "Wkrętarka Makita", "", false],
+    ["pralka", "Polerka samochodowa", "", false],
+    ["lozko dzieciece", "Łóżko dziecięce", "", true],
+    ["łóżko", "Drewniane łużko", "", true],
+    ["krzesło", "Kszesło", "", true],
+    ["krzesło", "Kżesła 4 szt.", "", true],
+    ["mieszkanie do remontu", "Mieszkania w kamienicy", "Do generalnego remontu", true],
+  ];
+  for (const [query, title, description, expected] of cases) {
+    assert.equal(matches(query, title, description), expected, `${query} / ${title}`);
+  }
 });

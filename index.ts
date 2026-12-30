@@ -3,7 +3,8 @@ import os from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import cron from "node-cron";
 import signale from "signale";
-import { alertPushes, checkResult, filterOffers, findAlerts, summaryPush } from "./alerts.ts";
+import { alertPushes, checkResult, findAlerts, summaryPush } from "./alerts.ts";
+import { filterOffers } from "./matching.ts";
 import { fetchOffers, proxyCount } from "./olx.ts";
 import { requireTopic, sendPush } from "./push.ts";
 import { CONFIG_FILE, loadConfig, loadResults, loadState, saveResults, saveState } from "./storage.ts";
@@ -35,9 +36,9 @@ function setResult(name: string, result: CheckResult) {
 /** Stan zapisuje dopiero po wysłaniu, żeby błąd ntfy nie zgubił oferty. */
 async function checkSearch(search: Search) {
   const state = loadState();
+  const known = state.watches[search.name];
   const offers = filterOffers(search, await fetchOffers(search));
   setResult(search.name, checkResult(search, offers));
-  const known = state.watches[search.name];
   const { alerts, watch } = findAlerts(search, offers, known ?? { since: Date.now(), seen: {} });
 
   const pushes = known ? alertPushes(search.name, alerts) : [summaryPush(search.name, offers)];
