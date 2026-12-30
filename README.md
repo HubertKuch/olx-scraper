@@ -21,10 +21,13 @@ Nazwa tematu działa jak hasło: kto ją zna, może czytać i wysyłać powiadom
 ### Docker
 
 ```bash
-docker compose up -d --build     # start, także po zmianie kodu
+docker compose pull              # pobiera najnowszy obraz
+docker compose up -d             # start, także po pobraniu nowego obrazu
 docker compose logs -f           # logi i adresy strony
 docker compose down              # stop, dane zostają
 ```
+
+Obraz `ghcr.io/hubertkuch/olx-scraper` (amd64) buduje GitHub Actions po każdym pushu na `main`, jeśli przejdą testy. Tag `latest` to najnowsza wersja, a pełny hash commita wskazuje konkretną. Własne zmiany w kodzie i inne procesory (np. Raspberry Pi) zbudujesz lokalnie: `docker compose up -d --build`.
 
 Wyszukiwania i historia ofert leżą w wolumenie `data`, więc przeżywają przebudowę i restart. `docker compose down -v` je kasuje. Po zmianie `.env` odpal ponownie `docker compose up -d`.
 

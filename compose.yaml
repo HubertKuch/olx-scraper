@@ -1,5 +1,6 @@
 services:
   scraper:
+    image: ghcr.io/hubertkuch/olx-scraper:latest
     build: .
     container_name: olx-scraper
     init: true # przekazuje sygnał zatrzymania do Node'a
