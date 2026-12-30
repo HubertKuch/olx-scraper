@@ -1,22 +1,37 @@
 import fs from "node:fs";
+import os from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import cron from "node-cron";
 import signale from "signale";
-import { alertPushes, filterOffers, findAlerts, summaryPush } from "./alerts.ts";
+import { alertPushes, checkResult, filterOffers, findAlerts, summaryPush } from "./alerts.ts";
 import { fetchOffers, proxyCount } from "./olx.ts";
 import { requireTopic, sendPush } from "./push.ts";
 import { CONFIG_FILE, loadConfig, loadState, saveState } from "./storage.ts";
-import type { Search } from "./types.ts";
+import type { CheckResult, Search } from "./types.ts";
+import { createWebServer, isLocalAddress } from "./web.ts";
 
 const logger = new signale.Signale();
 const failing = new Set<string>();
+const results = new Map<string, CheckResult>();
 let checking = false;
 let checkAgain = false;
+
+function startWeb() {
+  const port = Number(process.env.WEB_PORT || 4545);
+  createWebServer({ results, isChecking: () => checking, check: startCheck })
+    .on("error", (error) => logger.error(`Strona WWW nie działa: ${error.message}`))
+    .listen(port, "0.0.0.0", () => {
+      const addresses = Object.values(os.networkInterfaces()).flatMap((list) => list ?? []);
+      const local = addresses.filter((a) => !a.internal && isLocalAddress(a.address)).map((a) => a.address);
+      logger.info(`Strona: ${["localhost", ...local].map((host) => `http://${host}:${port}`).join("  ")}`);
+    });
+}
 
 /** Stan zapisuje dopiero po wysłaniu, żeby błąd ntfy nie zgubił oferty. */
 async function checkSearch(search: Search) {
   const state = loadState();
   const offers = filterOffers(search, await fetchOffers(search));
+  results.set(search.name, checkResult(search, offers));
   const known = state.watches[search.name];
   const { alerts, watch } = findAlerts(search, offers, known ?? { since: Date.now(), seen: {} });
 
@@ -40,7 +55,7 @@ function forgetRemoved(searches: Search[]) {
 async function checkAll() {
   const { searches } = loadConfig();
   forgetRemoved(searches);
-  if (!searches.length) logger.warn("Nic nie obserwujesz. Dodaj coś przez cli.ts");
+  if (!searches.length) logger.warn("Nic nie obserwujesz. Dodaj coś na stronie albo przez cli.ts");
 
   for (const search of searches) {
     try {
@@ -49,6 +64,7 @@ async function checkAll() {
     } catch (error) {
       const { message } = error as Error;
       logger.error(`${search.name}: ${message}`);
+      results.set(search.name, { checkedAt: Date.now(), median: null, offers: [], ...results.get(search.name), error: message });
       // Awarię zgłaszamy raz, a nie przy każdym cronie.
       if (!failing.has(search.name)) {
         await sendPush({ title: `⚠️ ${search.name}`, message });
@@ -84,6 +100,7 @@ try {
   cron.schedule(schedule, startCheck);
   fs.watchFile(CONFIG_FILE, { interval: 2_000 }, startCheck); // nowe wyszukiwanie rusza od razu
   logger.info(`Start, cron: ${schedule}, proxy: ${proxyCount || "brak"}`);
+  startWeb();
   startCheck();
 } catch (error) {
   logger.fatal((error as Error).message);

@@ -65,3 +65,11 @@ export interface Alert {
   /** O ile % poniżej mediany, jeśli to okazja. */
   belowMedian: number | null;
 }
+
+/** Wynik ostatniego sprawdzenia, trzymany w pamięci dla strony WWW. */
+export interface CheckResult {
+  checkedAt: number;
+  error?: string;
+  median: number | null;
+  offers: (Omit<Offer, "description"> & { belowMedian: number | null })[];
+}

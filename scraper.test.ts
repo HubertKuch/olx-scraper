@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { alertPushes, filterOffers, findAlerts, medianPrice, parseSearch } from "./alerts.ts";
 import { buildUrl, parseListing, parseProxies } from "./olx.ts";
 import { validateSearch } from "./storage.ts";
+import { createWebServer, isLocalAddress, isLocalHost, searchFromForm } from "./web.ts";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Offer, Search } from "./types.ts";
 
 const offer = (id: number, price: number | null, title = "iPhone 13"): Offer => ({
@@ -135,4 +138,40 @@ test("powiadomienia: okazja pierwsza i głośna, nadmiar zbiorczo w limicie bajt
   assert.ok(pushes.every((p) => Buffer.byteLength(p.message) <= 4096));
   const rest = pushes.filter((p) => !p.click).map((p) => p.message).join();
   assert.equal(rest.match(/https:/g)?.length, 50);
+});
+
+test("formularz: puste pola czyszczą filtr, nieznane formularzowi zostają", () => {
+  const previous = { name: "a", query: "a", minPrice: 5, pages: 7 };
+  const result = searchFromForm({ name: "", target: "https://www.olx.pl/x/", minPrice: "", maxPrice: "10,5", exclude: "a, ,b" }, previous);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    name: "https://www.olx.pl/x/", url: "https://www.olx.pl/x/", maxPrice: 10.5, exclude: ["a", "b"], pages: 7,
+  });
+  assert.throws(() => validateSearch(searchFromForm({ target: "a", minPrice: "abc" })), /minPrice/);
+});
+
+test("strona: obcy Host i zwykły formularz są odrzucane", async (t) => {
+  const hooks = { results: new Map(), isChecking: () => false, check: () => {} };
+  const status = async (options: http.RequestOptions) => {
+    const server = createWebServer(hooks).listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await new Promise((resolve) => server.once("listening", resolve));
+    return new Promise((resolve) => {
+      http
+        .request({ port: (server.address() as AddressInfo).port, host: "127.0.0.1", agent: false, ...options }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        })
+        .end();
+    });
+  };
+  assert.equal(await status({}), 200);
+  assert.equal(await status({ headers: { host: "evil.com" } }), 403);
+  assert.equal(await status({ method: "POST", path: "/api/check" }), 415);
+});
+
+test("strona: wpuszcza sieć lokalną, odrzuca internet", () => {
+  assert.deepEqual(["192.168.8.20", "10.0.0.2", "172.16.0.1", "100.106.1.1"].map(isLocalAddress), [true, true, true, true]);
+  assert.deepEqual(["8.8.8.8", "172.32.0.1", "", undefined].map(isLocalAddress), [false, false, false, false]);
+  assert.deepEqual(["192.168.8.20:4545", "fedora:4545", "fedora.local"].map(isLocalHost), [true, true, true]);
+  assert.deepEqual(["evil.com", "192.168.8.20.evil.com", "8.8.8.8", ""].map(isLocalHost), [false, false, false, false]);
 });

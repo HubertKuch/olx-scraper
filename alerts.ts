@@ -1,5 +1,5 @@
 import type { Push } from "./push.ts";
-import type { Alert, Offer, Search, Watch } from "./types.ts";
+import type { Alert, CheckResult, Offer, Search, Watch } from "./types.ts";
 
 const MIN_OFFERS_FOR_MEDIAN = 8;
 const FORGET_AFTER_MS = 60 * 24 * 60 * 60 * 1000;
@@ -61,6 +61,20 @@ function dealBelowMedian(search: Search, { price }: Offer, median: number | null
   if (!median || price === null) return null;
   const below = Math.round((1 - price / median) * 100);
   return below >= (search.dealPercent ?? 25) ? below : null;
+}
+
+export function checkResult(search: Search, offers: Offer[]): CheckResult {
+  const median = medianPrice(offers);
+  return {
+    checkedAt: Date.now(),
+    median,
+    offers: offers
+      .toSorted((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity) || b.createdAt - a.createdAt)
+      .map(({ description, ...offer }) => ({
+        ...offer,
+        belowMedian: dealBelowMedian(search, { description, ...offer }, median),
+      })),
+  };
 }
 
 /** Porównuje przefiltrowane oferty z zapamiętanymi. Nie zmienia `watch`. */

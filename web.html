@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OLX Scraper</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f4f6f5, #131817); --card: light-dark(#fff, #1c2321);
+    --text: light-dark(#17211f, #e6ecea); --muted: light-dark(#5b6966, #98a6a2);
+    --line: light-dark(#d9e0de, #313b38); --accent: light-dark(#00695c, #5fd0be);
+    --on-accent: light-dark(#fff, #06231e); --danger: light-dark(#b3261e, #ff9a90);
+    --deal: light-dark(#fff1d6, #3b2d10);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 860px; margin: auto; padding: 24px 16px 64px; display: grid; gap: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1, h2 { margin: 0; line-height: 1.25; } h1 { font-size: 24px; } h2 { font-size: 18px; overflow-wrap: anywhere; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  form h2, .wide { grid-column: 1 / -1; }
+  label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); align-content: start; }
+  label.check { display: flex; align-items: center; gap: 8px; color: var(--text); }
+  input:not([type=checkbox]) { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  button { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; background: transparent; color: var(--text); cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.danger { color: var(--danger); } button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .top { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+  .top .row { flex-shrink: 0; }
+  p { margin: 4px 0 0; } .muted { color: var(--muted); font-size: 14px; } .error { color: var(--danger); }
+  details { margin-top: 12px; } summary { cursor: pointer; }
+  ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 420px; overflow: auto; }
+  li { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; padding: 8px; border-top: 1px solid var(--line); }
+  li.deal { background: var(--deal); } li a { color: var(--accent); overflow-wrap: anywhere; }
+  li b { text-align: right; font-variant-numeric: tabular-nums; } li .muted { grid-column: 1 / -1; }
+  @media (max-width: 560px) { form { grid-template-columns: 1fr; } .top { flex-direction: column; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>OLX Scraper</h1><button id="check">Sprawdź teraz</button></header>
+
+  <form class="card" id="form">
+    <h2 id="form-title">Nowe wyszukiwanie</h2>
+    <label class="wide">Fraza albo link z OLX
+      <input name="target" required placeholder="iphone 13 albo https://www.olx.pl/..."></label>
+    <label class="wide">Nazwa (puste = to samo co wyżej)<input name="name"></label>
+    <label>Cena od (zł)<input name="minPrice" inputmode="decimal"></label>
+    <label>Cena do (zł)<input name="maxPrice" inputmode="decimal"></label>
+    <label>Odrzuć, gdy w tytule jest<input name="exclude" placeholder="etui, szkło"></label>
+    <label>Odrzuć, gdy w tytule lub opisie jest<input name="excludeAnywhere" placeholder="syndyk, licytac"></label>
+    <label class="check wide"><input type="checkbox" name="onlyDeals"> Powiadamiaj tylko o okazjach (wyraźnie poniżej mediany)</label>
+    <div class="row wide">
+      <button class="main" id="save">Dodaj</button>
+      <button type="button" id="cancel" hidden>Anuluj</button>
+      <span class="error" id="message" role="alert"></span>
+    </div>
+  </form>
+
+  <section id="list" style="display:grid;gap:16px" aria-live="polite"></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const form = $("form");
+let original = null;
+let rendered = "";
+
+// Treść z OLX trafia na stronę tylko jako tekst, nigdy jako HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((child) => child !== null && child !== undefined && child !== ""));
+  return node;
+}
+
+async function api(path, body) {
+  const res = await fetch(`/api/${path}`, body && {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+const zl = (value) => `${value.toLocaleString("pl-PL")} zł`;
+const time = (ms) => new Date(ms).toLocaleString("pl-PL", { dateStyle: "short", timeStyle: "short" });
+
+function filters(s) {
+  return [
+    s.minPrice !== undefined && `od ${zl(s.minPrice)}`,
+    s.maxPrice !== undefined && `do ${zl(s.maxPrice)}`,
+    s.exclude?.length && `bez w tytule: ${s.exclude.join(", ")}`,
+    s.excludeAnywhere?.length && `bez w tytule i opisie: ${s.excludeAnywhere.join(", ")}`,
+    s.onlyDeals && "tylko okazje",
+  ].filter(Boolean).join(" · ") || "bez filtrów";
+}
+
+function offerRow(o) {
+  const title = /^https:\/\//.test(o.link)
+    ? el("a", { href: o.link, target: "_blank", rel: "noreferrer" }, o.title) : o.title;
+  const info = [o.city, `dodane ${time(o.createdAt)}`, o.belowMedian && `🔥 ${o.belowMedian}% poniżej mediany`];
+  return el("li", { className: o.belowMedian ? "deal" : "" },
+    el("span", {}, title), el("b", {}, o.priceLabel), el("span", { className: "muted" }, info.filter(Boolean).join(" · ")));
+}
+
+function card({ search, result }, open) {
+  let status = "Jeszcze nie sprawdzone";
+  if (result) status = `Sprawdzone ${time(result.checkedAt)}${result.median ? ` · mediana ${zl(result.median)}` : ""}`;
+  const offers = result?.offers ?? [];
+  const list = offers.length
+    ? el("details", { open }, el("summary", {}, `Pasujące oferty: ${offers.length}`), el("ul", {}, ...offers.map(offerRow)))
+    : result && !result.error ? el("p", { className: "muted" }, "Teraz nic nie pasuje. Dam znać, gdy coś się pojawi.") : null;
+
+  const node = el("article", { className: "card" },
+    el("div", { className: "top" },
+      el("div", {}, el("h2", {}, search.name), el("p", { className: "muted" }, filters(search)), el("p", { className: "muted" }, status)),
+      el("div", { className: "row" },
+        el("button", { onclick: () => edit(search) }, "Edytuj"),
+        el("button", { className: "danger", onclick: () => remove(search.name) }, "Usuń"))),
+    result?.error ? el("p", { className: "error" }, result.error) : null, list);
+  node.dataset.name = search.name;
+  return node;
+}
+
+function render(data) {
+  $("check").disabled = data.checking;
+  $("check").textContent = data.checking ? "Sprawdzam…" : "Sprawdź teraz";
+  const key = JSON.stringify(data.searches);
+  if (key === rendered) return; // nie ruszaj listy, którą ktoś właśnie czyta
+  rendered = key;
+  const open = new Set([...document.querySelectorAll("details[open]")].map((d) => d.closest("article").dataset.name));
+  $("list").replaceChildren(...(data.searches.length
+    ? data.searches.map((item) => card(item, open.has(item.search.name)))
+    : [el("p", { className: "muted" }, "Nic jeszcze nie obserwujesz. Dodaj pierwsze wyszukiwanie powyżej.")]));
+}
+
+async function refresh() {
+  try {
+    render(await api("searches"));
+    if ($("message").dataset.offline) showError("");
+  } catch (error) {
+    showError(error instanceof TypeError ? "Brak połączenia ze scraperem" : error.message);
+    $("message").dataset.offline = "1";
+  }
+}
+
+function showError(text) {
+  $("message").textContent = text;
+  delete $("message").dataset.offline;
+}
+
+function setMode(name) {
+  original = name;
+  $("form-title").textContent = name ? `Edycja: ${name}` : "Nowe wyszukiwanie";
+  $("save").textContent = name ? "Zapisz" : "Dodaj";
+  $("cancel").hidden = !name;
+  showError("");
+}
+
+function reset() { form.reset(); setMode(null); }
+
+function edit(s) {
+  const f = form.elements;
+  f.target.value = s.url ?? s.query;
+  f.namedItem("name").value = s.name;
+  f.minPrice.value = s.minPrice ?? "";
+  f.maxPrice.value = s.maxPrice ?? "";
+  f.exclude.value = (s.exclude ?? []).join(", ");
+  f.excludeAnywhere.value = (s.excludeAnywhere ?? []).join(", ");
+  f.onlyDeals.checked = !!s.onlyDeals;
+  setMode(s.name);
+  f.target.focus();
+}
+
+async function remove(name) {
+  if (!confirm(`Usunąć „${name}”?`)) return;
+  try {
+    await api("remove", { name });
+    if (original === name) reset();
+  } catch (error) { showError(error.message); }
+  refresh();
+}
+
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  $("save").disabled = true;
+  try {
+    await api("save", { ...Object.fromEntries(new FormData(form)), onlyDeals: form.elements.onlyDeals.checked, original });
+    reset();
+    await refresh();
+  } catch (error) { showError(error.message); }
+  $("save").disabled = false;
+};
+$("cancel").onclick = reset;
+$("check").onclick = async () => {
+  try { await api("check", {}); } catch (error) { showError(error.message); }
+  refresh();
+};
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
