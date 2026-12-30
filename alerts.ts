@@ -148,3 +148,35 @@ export function summaryPush(name: string, offers: Offer[]): Push {
   const intro = `Ofert na start: ${offers.length}${median ? `, mediana ${formatPrice(median)}` : ""}`;
   return { title: `👀 Obserwuję: ${name}`, message: [intro, ...cheapest].join("\n\n") };
 }
+
+export function describeSearch(search: Search): string {
+  const details = [
+    search.minPrice !== undefined && `od ${formatPrice(search.minPrice)}`,
+    search.maxPrice !== undefined && `do ${formatPrice(search.maxPrice)}`,
+    search.exclude?.length && `bez: ${search.exclude.join(", ")}`,
+    search.onlyDeals && "tylko okazje",
+  ].filter(Boolean);
+  return search.name + (details.length ? ` (${details.join(", ")})` : "");
+}
+
+/** "iphone 13 od:500 do:1500 -etui" albo "Rower https://www.olx.pl/... do:1500" */
+export function parseSearch(input: string): Search {
+  const words: string[] = [];
+  const exclude: string[] = [];
+  const search: Search = { name: "" };
+
+  for (const token of input.trim().split(/\s+/).filter(Boolean)) {
+    const limit = token.match(/^(od|do):(\d+)$/i);
+    if (limit) search[limit[1].toLowerCase() === "od" ? "minPrice" : "maxPrice"] = Number(limit[2]);
+    else if (/^okazje$/i.test(token)) search.onlyDeals = true;
+    else if (/^https?:\/\//i.test(token)) search.url = token;
+    else if (/^-./.test(token)) exclude.push(token.slice(1));
+    else words.push(token);
+  }
+
+  const text = words.join(" ");
+  if (search.url) search.name = text || search.url;
+  else search.name = search.query = text;
+  if (exclude.length) search.exclude = exclude;
+  return search;
+}

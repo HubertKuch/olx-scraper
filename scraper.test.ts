@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alertPushes, filterOffers, findAlerts, medianPrice } from "./alerts.ts";
+import { alertPushes, filterOffers, findAlerts, medianPrice, parseSearch } from "./alerts.ts";
 import { buildUrl, parseListing, parseProxies } from "./olx.ts";
 import { validateSearch } from "./storage.ts";
 import type { Offer, Search } from "./types.ts";
@@ -60,6 +60,15 @@ test("filtr: słowa frazy, wykluczenia, polskie znaki, cena", () => {
   assert.equal(titles({ name: "a", query: "łóżko" }, [offer(1, 1, "LOZKO"), offer(2, 1, "ŁÓŻKO")]).length, 2);
   const limits = { name: "a", query: "iphone", minPrice: 500, maxPrice: 700 };
   assert.deepEqual(filterOffers(limits, [offer(1, 499), offer(2, 500), offer(3, 701), offer(4, null)]).map((o) => o.id), ["2"]);
+});
+
+test("składnia dodaj", () => {
+  assert.deepEqual(parseSearch("iphone 13 od:500 do:1500 -etui okazje"), {
+    name: "iphone 13", query: "iphone 13", minPrice: 500, maxPrice: 1500, exclude: ["etui"], onlyDeals: true,
+  });
+  assert.deepEqual(parseSearch("Rowery https://www.olx.pl/sport/ do:2000"), {
+    name: "Rowery", url: "https://www.olx.pl/sport/", maxPrice: 2000,
+  });
 });
 
 test("adres zachowuje filtry z przeglądarki i wymusza sortowanie", () => {

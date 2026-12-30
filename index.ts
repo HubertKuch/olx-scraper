@@ -40,7 +40,7 @@ function forgetRemoved(searches: Search[]) {
 async function checkAll() {
   const { searches } = loadConfig();
   forgetRemoved(searches);
-  if (!searches.length) logger.warn("Nic nie obserwujesz. Dodaj coś do data/config.json");
+  if (!searches.length) logger.warn("Nic nie obserwujesz. Dodaj coś przez cli.ts");
 
   for (const search of searches) {
     try {
